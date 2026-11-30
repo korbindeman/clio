@@ -33,6 +33,7 @@ export declare class EditableDocument<T> {
     change(edit: (draft: T) => void, wait?: number): void;
     autosave(wait?: number): void;
     flush(): Promise<void>;
+    private autosaveNow;
     private run;
     private saveNow;
     save(message?: string): Promise<void>;
