@@ -101,25 +101,28 @@ export class EditableDocument<T> {
     this.saveState = "saving";
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
-      this.queue = this.queue.then(async () => {
-        try {
-          this.error = "";
-          await this.saveNow();
-          this.saveState = "saved";
-        } catch (e) {
-          this.error = e instanceof Error ? e.message : String(e);
-          this.saveState = "error";
-        }
-      });
+      this.queue = this.queue.then(() => this.autosaveNow());
     }, wait);
   }
-  // Waits for a pending autosave.
+  // Waits for a pending autosave. A save that fails shows its error and never
+  // rejects: a rejected queue would stop every later autosave (and a save cut
+  // off by leaving the page would be an unhandled rejection).
   async flush() {
     if (this.saveState === "saving") {
       clearTimeout(this.timer);
-      this.queue = this.queue.then(() => this.saveNow());
+      this.queue = this.queue.then(() => this.autosaveNow());
     }
     await this.queue;
+  }
+  private async autosaveNow() {
+    try {
+      this.error = "";
+      await this.saveNow();
+      this.saveState = "saved";
+    } catch (e) {
+      this.error = e instanceof Error ? e.message : String(e);
+      this.saveState = "error";
+    }
   }
 
   private async run(task: () => Promise<void>) {
