@@ -42,23 +42,54 @@ export function inspectImage(bytes, types = ["jpg", "png", "webp"]) {
         throw new Error("Photographs must be no larger than 100 megapixels.");
     return result;
 }
+export const ORIGINAL_KEY = /^originals\/[a-zA-Z0-9-]{1,64}\.[a-z0-9]{1,10}$/;
+// Whether an image already keeps this original.
+export async function originalInUse(db, key) {
+    return !!(await db.prepare("SELECT 1 FROM cms_media WHERE original_key = ?").bind(key).first());
+}
+const lost = "The original's upload was lost. Upload the file again.";
 // Reads an original and its browser-made display copies, and checks them all.
-export async function readImageForm(form, id) {
-    const original = form.get("original");
-    if (!(original instanceof File) || original.size > 30 * 1024 * 1024)
-        throw new Error("Choose an original smaller than 30 MB.");
-    const info = inspectImage(new Uint8Array(await original.arrayBuffer()));
-    const rotate = [5, 6, 7, 8].includes(info.orientation ?? 1);
-    const width = rotate ? info.height : info.width;
-    const height = rotate ? info.width : info.height;
-    const originalKey = `originals/${id}.${info.type}`;
-    const objects = [
-        {
+// The original is either in the form (a JPEG, PNG or WebP up to 30 MB), or
+// already stored by receiveOriginal (originals.ts): then the form names it
+// (`originalKey`) and gives the picture's size as the browser opened it,
+// which the display copies must match. That needs `stored`, the bindings.
+export async function readImageForm(form, id, stored) {
+    const sent = form.get("originalKey");
+    let width;
+    let height;
+    let originalKey;
+    const objects = [];
+    if (typeof sent === "string" && sent) {
+        if (!stored)
+            throw new Error("This site can't receive originals uploaded on their own.");
+        if (!ORIGINAL_KEY.test(sent) || !(await stored.CMS_ORIGINALS.head(sent)))
+            throw new Error(lost);
+        // One original belongs to one image: removing that image removes it.
+        if (await originalInUse(stored.CMS_DB, sent))
+            throw new Error(lost);
+        width = Number(form.get("width"));
+        height = Number(form.get("height"));
+        if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1)
+            throw new Error("The picture's size is missing.");
+        if (width > 30000 || height > 30000 || width * height > 100_000_000)
+            throw new Error("Photographs must be no larger than 100 megapixels.");
+        originalKey = sent;
+    }
+    else {
+        const original = form.get("original");
+        if (!(original instanceof File) || original.size > 30 * 1024 * 1024)
+            throw new Error("Choose an original smaller than 30 MB.");
+        const info = inspectImage(new Uint8Array(await original.arrayBuffer()));
+        const rotate = [5, 6, 7, 8].includes(info.orientation ?? 1);
+        width = rotate ? info.height : info.width;
+        height = rotate ? info.width : info.height;
+        originalKey = `originals/${id}.${info.type}`;
+        objects.push({
             key: originalKey,
             file: original,
             type: `image/${info.type === "jpg" ? "jpeg" : info.type}`,
-        },
-    ];
+        });
+    }
     const variants = [];
     const expected = [
         ...new Set([320, 640, 960, 1440, 1920, 2560].map((n) => Math.min(n, width))),

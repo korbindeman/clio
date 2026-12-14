@@ -34,6 +34,8 @@
     "./snapshot": "./dist/snapshot.js",
     "./store": "./dist/store.js",
     "./upload": "./dist/upload.js",
+    "./originals": "./dist/originals.js",
+    "./sniff": "./dist/sniff.js",
     "./worker": "./dist/worker.js",
     "./release": "./dist/scripts/release.js",
     "./verify-release": "./dist/scripts/verifyRelease.js",
@@ -55,6 +57,7 @@
     "./document-api": "./dist/documentApi.js",
     "./gallery": "./dist/gallery.js",
     "./admin/upload-image": "./dist/admin/uploadImage.js",
+    "./admin/decode-image": "./dist/admin/decodeImage.js",
     "./admin/document": "./dist/admin/document.svelte.js",
     "./admin/ImageList.svelte": {
       "types": "./dist/admin/ImageList.svelte.d.ts",

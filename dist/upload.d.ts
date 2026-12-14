@@ -6,7 +6,13 @@ export interface UploadObject {
     file: File;
     type: string;
 }
-export declare function readImageForm(form: FormData, id: string): Promise<{
+export interface StoredOriginals {
+    CMS_DB: D1Database;
+    CMS_ORIGINALS: R2Bucket;
+}
+export declare const ORIGINAL_KEY: RegExp;
+export declare function originalInUse(db: D1Database, key: string): Promise<boolean>;
+export declare function readImageForm(form: FormData, id: string, stored?: StoredOriginals): Promise<{
     width: number;
     height: number;
     variants: {

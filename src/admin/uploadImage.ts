@@ -4,30 +4,131 @@ import { shareImage } from "../share.ts";
 // placeholder, so the Worker never decodes images. The server half is
 // receiveImageUpload (imageUpload.ts).
 
-function send<D>(path: string, form: FormData, progress: (value: string) => void) {
+class HttpError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+// One request, with upload progress. Resolves with the response's JSON.
+function request<D>(
+  method: string,
+  path: string,
+  body: XMLHttpRequestBodyInit,
+  { timeout = 120000, progress }: { timeout?: number; progress?: (loaded: number, total: number) => void } = {},
+) {
   return new Promise<D>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", path);
-    xhr.timeout = 120000;
+    xhr.open(method, path);
+    xhr.timeout = timeout;
     xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable)
-        progress(`Uploading ${Math.round((event.loaded / event.total) * 100)}%`);
+      if (event.lengthComputable) progress?.(event.loaded, event.total);
     };
     xhr.onerror = () =>
-      reject(new Error("Upload interrupted. Check your connection and try again."));
-    xhr.ontimeout = () => reject(new Error("Upload timed out. Please try again."));
+      reject(new HttpError("Upload interrupted. Check your connection and try again.", 0));
+    xhr.ontimeout = () => reject(new HttpError("Upload timed out. Please try again.", 0));
     xhr.onload = () => {
       try {
         const data = JSON.parse(xhr.responseText);
         if (xhr.status >= 200 && xhr.status < 300) resolve(data);
         else
-          reject(new Error(data.error || "Upload failed. Please sign in again if your session expired."));
+          reject(
+            new HttpError(
+              data.error || "Upload failed. Please sign in again if your session expired.",
+              xhr.status,
+            ),
+          );
       } catch {
-        reject(new Error("Upload failed. Your session may have expired; sign in again."));
+        reject(new HttpError("Upload failed. Your session may have expired; sign in again.", xhr.status));
       }
     };
-    xhr.send(form);
+    xhr.send(body);
   });
+}
+
+const percent = (value: number) => `Uploading ${Math.min(100, Math.floor(value * 100))}%`;
+function send<D>(path: string, form: FormData, progress: (value: string) => void) {
+  return request<D>("POST", path, form, {
+    progress: (loaded, total) => progress(percent(loaded / total)),
+  });
+}
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Stores `file` as it is, any type and size, through `route`, the site's
+// receiveOriginal (originals.ts), and resolves with its key. Parts go up a
+// few at a time; a part that fails for the connection or the server is sent
+// again. `progress` gets the bytes sent so far.
+export async function uploadOriginal(
+  route: string,
+  file: File,
+  progress: (loaded: number) => void = () => {},
+): Promise<string> {
+  const start = await request<{ key: string; uploadId: string; partSize: number }>(
+    "POST",
+    route,
+    JSON.stringify({ action: "start", name: file.name, size: file.size, type: file.type }),
+  );
+  const { key, uploadId, partSize } = start;
+  const count = Math.max(1, Math.ceil(file.size / partSize));
+  const sent = new Array<number>(count).fill(0);
+  const parts: { partNumber: number; etag: string }[] = [];
+  let next = 0;
+  const query = (part: number) =>
+    `${route}?${new URLSearchParams({ key, uploadId, part: String(part) })}`;
+  async function sendPart(index: number) {
+    const body = file.slice(index * partSize, Math.min(file.size, (index + 1) * partSize));
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const { etag } = await request<{ etag: string }>("PUT", query(index + 1), body, {
+          timeout: 300000,
+          progress: (loaded) => {
+            sent[index] = loaded;
+            progress(sent.reduce((a, b) => a + b, 0));
+          },
+        });
+        sent[index] = body.size;
+        parts.push({ partNumber: index + 1, etag });
+        return;
+      } catch (error) {
+        sent[index] = 0;
+        const retry = error instanceof HttpError && (error.status === 0 || error.status >= 500);
+        if (!retry || attempt === 3) throw error;
+        await wait(attempt * 2000);
+      }
+    }
+  }
+  try {
+    await Promise.all(
+      Array.from({ length: Math.min(3, count) }, async () => {
+        while (next < count) await sendPart(next++);
+      }),
+    );
+    parts.sort((a, b) => a.partNumber - b.partNumber);
+    const done = await request<{ key: string }>(
+      "POST",
+      route,
+      JSON.stringify({ action: "complete", key, uploadId, parts }),
+    );
+    progress(file.size);
+    return done.key;
+  } catch (error) {
+    request("POST", route, JSON.stringify({ action: "abort", key, uploadId })).catch(() => {});
+    throw error;
+  }
+}
+
+// Removes an original that uploadOriginal stored but no image kept, e.g.
+// when the image itself could not be saved. The server keeps originals that
+// an image uses.
+export function discardOriginal(route: string, key: string) {
+  return request("POST", route, JSON.stringify({ action: "discard", key })).then(
+    () => {},
+    () => {},
+  );
 }
 
 async function draw(
@@ -78,8 +179,16 @@ const MAX_CANVAS = 16_000_000;
 const KEEP_ORIGINAL = 20 * 1024 * 1024;
 const SERVER_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
-// `reduced` is true when only a smaller copy could be decoded.
-async function decode(file: File): Promise<{ bitmap: ImageBitmap; reduced: boolean }> {
+// A picture opened for its display sizes: upright, at most the file's own
+// size (`reduced` when only a smaller copy could be decoded). createImageDecoder
+// (admin/decodeImage.ts) opens far more formats than the browser alone.
+export interface OpenedImage {
+  bitmap: ImageBitmap;
+  reduced: boolean;
+}
+export type ImageDecoder = (file: File, progress: (text: string) => void) => Promise<OpenedImage>;
+
+async function decodeNative(file: File): Promise<OpenedImage> {
   try {
     return { bitmap: await createImageBitmap(file), reduced: false };
   } catch {
@@ -149,6 +258,21 @@ export const IMAGE_TYPES = "image/*,.heic,.heif,.avif";
 export const isImageFile = (file: File) =>
   file.type.startsWith("image/") || /\.(heic|heif|avif)$/i.test(file.name);
 
+export interface UploadImageOptions {
+  // A cut-out with transparency. Its copies stay transparent: WebP, or PNG
+  // in browsers that cannot encode WebP, never JPEG.
+  alpha?: boolean;
+  // Opens the file. Without it, only what the browser opens itself (and
+  // isImageFile lets through) can be uploaded.
+  decode?: ImageDecoder;
+  // The route of the site's receiveOriginal (Clio serves it at
+  // /api/admin/originals). The file itself is then kept as the original,
+  // whatever its type and size. Without it, the original is sent with the
+  // display sizes, redrawn as JPEG (or PNG/WebP) when it isn't JPEG, PNG
+  // or WebP, or is over 20 MB.
+  originals?: string;
+}
+
 // Sends the original and its display sizes to `path` (an admin API route),
 // with `fields` as extra form fields. Resolves with the route's JSON.
 export async function uploadImage<D>(
@@ -157,48 +281,59 @@ export async function uploadImage<D>(
   revision: number,
   progress: (value: string) => void = () => {},
   fields: Record<string, string> = {},
-  // alpha: a cut-out with transparency. Its copies stay transparent: WebP,
-  // or PNG in browsers that cannot encode WebP, never JPEG.
-  { alpha = false }: { alpha?: boolean } = {},
+  { alpha = false, decode, originals }: UploadImageOptions = {},
 ): Promise<D> {
-  if (!isImageFile(file)) throw new Error(`${file.name}: choose a photo.`);
+  if (!decode && !isImageFile(file)) throw new Error(`${file.name}: choose a photo.`);
   progress("Preparing…");
-  const { bitmap, reduced } = await decode(file);
+  const { bitmap, reduced } = decode ? await decode(file, progress) : await decodeNative(file);
+  const form = new FormData();
+  form.append("revision", String(revision));
+  for (const [name, value] of Object.entries(fields)) form.append(name, value);
+  let width = bitmap.width;
+  let height = bitmap.height;
   try {
-    const original = await prepareOriginal(file, bitmap, reduced, alpha);
+    progress("Preparing…");
+    if (!originals) {
+      const original = await prepareOriginal(file, bitmap, reduced, alpha);
+      ({ width, height } = original);
+      form.append("original", original.blob, original.name);
+    }
     const variantType = (await encodesWebp())
       ? "image/webp"
       : alpha
         ? "image/png"
         : "image/jpeg";
     const extension = variantType.slice("image/".length).replace("jpeg", "jpg");
-    const sized = (width: number) =>
-      Math.max(1, Math.round((original.height * width) / original.width));
-    const form = new FormData();
-    form.append("revision", String(revision));
-    for (const [name, value] of Object.entries(fields)) form.append(name, value);
-    form.append("original", original.blob, original.name);
-    for (const width of [
-      ...new Set([320, 640, 960, 1440, 1920, 2560].map((n) => Math.min(n, original.width))),
-    ])
-      form.append(
-        String(width),
-        await draw(bitmap, width, sized(width), variantType, 0.82),
-        `${width}.${extension}`,
-      );
-    const share = shareImage("", original.width, original.height);
+    const sized = (w: number) => Math.max(1, Math.round((height * w) / width));
+    for (const w of [...new Set([320, 640, 960, 1440, 1920, 2560].map((n) => Math.min(n, width)))])
+      form.append(String(w), await draw(bitmap, w, sized(w), variantType, 0.82), `${w}.${extension}`);
+    const share = shareImage("", width, height);
     form.append("share", await draw(bitmap, share.width, share.height, "image/jpeg", 0.82), "share.jpg");
     // A tiny blurred stand-in; PNG needs fewer pixels to stay small.
     let placeholder = "";
-    for (const width of [24, 16, 10]) {
-      placeholder = await blobToDataUrl(
-        await draw(bitmap, width, sized(width), variantType, 0.4),
-      );
+    for (const w of [24, 16, 10]) {
+      placeholder = await blobToDataUrl(await draw(bitmap, w, sized(w), variantType, 0.4));
       if (placeholder.length <= 2000) break;
     }
     form.append("placeholder", placeholder);
-    return await send<D>(path, form, progress);
   } finally {
     bitmap.close();
+  }
+  if (!originals) return send<D>(path, form, progress);
+  // The original first, then the display sizes: one progress over both.
+  let copies = 0;
+  for (const value of form.values()) copies += typeof value === "string" ? value.length : value.size;
+  const total = file.size + copies;
+  const key = await uploadOriginal(originals, file, (loaded) => progress(percent(loaded / total)));
+  form.append("originalKey", key);
+  form.append("width", String(width));
+  form.append("height", String(height));
+  try {
+    return await request<D>("POST", path, form, {
+      progress: (loaded, size) => progress(percent((file.size + loaded) / (file.size + size))),
+    });
+  } catch (error) {
+    await discardOriginal(originals, key);
+    throw error;
   }
 }

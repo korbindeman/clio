@@ -1,4 +1,4 @@
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AstroIntegration } from "astro";
@@ -36,6 +36,10 @@ const CLIENT_DEPS = [
   "prosemirror-state",
   "prosemirror-view",
 ];
+// Optional peers that admin/decode-image loads on first use. Where the site
+// has them they are optimized up front too, or the first picture that needs
+// them would reload the admin page in `astro dev`.
+const OPTIONAL_CLIENT_DEPS = ["@imagemagick/magick-wasm", "pdfjs-dist"];
 const SERVER_DEPS = [
   "better-auth",
   "better-auth/api",
@@ -57,6 +61,8 @@ export const CORE_ROUTES = [
   { pattern: "/api/auth/[...path]", entrypoint: `${PACKAGE}/routes/api/auth/[...path].js` },
   { pattern: "/logout", entrypoint: `${PACKAGE}/routes/logout.js` },
   { pattern: "/media/[...key]", entrypoint: `${PACKAGE}/routes/media/[...key].js` },
+  // Originals of any type and size, for uploadImage's `originals` option.
+  { pattern: "/api/admin/originals", entrypoint: `${PACKAGE}/routes/api/admin/originals.js` },
 ];
 
 function files(dir: string): string[] {
@@ -136,7 +142,12 @@ export default function cms(options: CmsOptions): AstroIntegration {
             // so a first request does not re-optimize and reload mid-session.
             optimizeDeps: {
               exclude: [PACKAGE],
-              include: CLIENT_DEPS,
+              include: [
+                ...CLIENT_DEPS,
+                ...OPTIONAL_CLIENT_DEPS.filter((name) =>
+                  existsSync(join(fileURLToPath(config.root), "node_modules", name, "package.json")),
+                ),
+              ],
             },
             ssr: {
               noExternal: [PACKAGE],
