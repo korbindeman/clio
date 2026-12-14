@@ -39,7 +39,7 @@ export async function receiveImageUpload(
     revision = Number(form.get("revision"));
     if (!Number.isSafeInteger(revision) || revision < 1)
       throw new Error("Reload the page before uploading.");
-    read = await readImageForm(form, id);
+    read = await readImageForm(form, id, env);
   } catch (error) {
     return Response.json(
       { error: error instanceof Error ? error.message : "Invalid image upload." },
@@ -53,6 +53,8 @@ export async function receiveImageUpload(
     variants: read.variants,
     placeholder: read.placeholder,
   };
+  // An original stored before the form (originals.ts) isn't in `objects`, so a
+  // failed save leaves it for the browser to discard or send again.
   const keys = read.objects.map((o) => o.key);
   let row: DocumentRow | null;
   try {

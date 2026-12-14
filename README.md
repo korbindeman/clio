@@ -9,7 +9,7 @@ It's built for my own client sites and isn't a supported product. It is a comple
 - **Sign-in.** Email codes and magic links through [Better Auth](https://www.better-auth.com). Only the addresses in `ADMIN_EMAILS` can sign in, and sign-up is disabled.
 - **Admin guard.** The admin pages and admin API need a signed-in editor, and writes must come from the site itself. With `PRIVATE_PREVIEW=true`, every page needs sign-in, which suits a work-in-progress copy of the site.
 - **Documents.** Drafts, publishing and history in D1. Each document is one row, and every write checks its revision.
-- **Media.** Image uploads with display sizes and placeholders, preview loops, MP3 sound, and a private bucket for originals, all in R2.
+- **Media.** Image uploads with display sizes and placeholders, preview loops, MP3 sound, and a private bucket for originals, all in R2. Optionally, pictures in almost any format (HEIC, camera RAW, TIFF, Photoshop, JPEG XL, SVG, PDF…) open in the browser, and the file itself is kept as the original, whatever its type and size.
 - **Static releases.** Production can be plain static files, built from a snapshot of the preview site's published content (`release`) and checked before it ships (`verify-release`).
 - **Admin building blocks.** `SignIn.svelte`, `RichText.svelte` (a WYSIWYG field that stores Markdown), and safe Markdown rendering.
 
@@ -69,12 +69,13 @@ export default defineConfig({
 });
 ```
 
-The integration adds `/api/auth/*`, `/logout`, `/media/*` and the admin middleware, and leaves all of them out of a static release (`STATIC_RELEASE=1`). Pages under `pages` are injected the same way, so admin pages and admin API routes go there. The site provides its own `/login` page with `SignIn.svelte`, so it can carry the site's look.
+The integration adds `/api/auth/*`, `/logout`, `/media/*`, `/api/admin/originals` and the admin middleware, and leaves all of them out of a static release (`STATIC_RELEASE=1`). Pages under `pages` are injected the same way, so admin pages and admin API routes go there. The site provides its own `/login` page with `SignIn.svelte`, so it can carry the site's look. `passwords={false}` leaves out the password field, for sites whose editors sign in with emailed codes and links only.
 
 - **Worker entry:** set `src/worker.ts` (wrangler `main`) to `export { default } from "@korbindeman/clio/worker";`.
 - **Bindings:** see `src/env.ts`: `CMS_DB`, `AUTH_DB`, `CMS_MEDIA`, `CMS_ORIGINALS`, `LOGIN_EMAIL` (Cloudflare Email Sending), `LOGIN_FROM_EMAIL`, `ADMIN_EMAILS`, `AUTH_BASE_URL`, `AUTH_COOKIE_DOMAIN`, `BETTER_AUTH_SECRET` (a secret) and `PRIVATE_PREVIEW`.
 - **Migrations:** copy `migrations/0001_cms.sql` into the site's `migrations/` and `migrations/auth-0001_login.sql` into its `auth-migrations/`. Then add each editor to `cms_auth_user` in a later migration (the auth migration shows how).
 - **Admin API:** build routes with `readRow`, `saveDraft`, `publishDocument` and friends from `@korbindeman/clio/store`, and image uploads with `readImageForm` from `@korbindeman/clio/upload` and `putMedia` from `@korbindeman/clio/media`. The middleware puts the editor's email in `Astro.locals.adminEmail`.
+- **Any picture:** `uploadImage(path, file, revision, progress, fields, { decode, originals: "/api/admin/originals" })` from `@korbindeman/clio/admin/upload-image`, with `decode` from `createImageDecoder` in `@korbindeman/clio/admin/decode-image`. The decoder opens what the browser can't with ImageMagick and PDF.js (optional peer dependencies `@imagemagick/magick-wasm` and `pdfjs-dist`, loaded on first use), and needs their files' URLs, for example `import magickWasm from "@imagemagick/magick-wasm/magick.wasm?url"` and `import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url"`. With `originals`, the file goes to `CMS_ORIGINALS` as it is, in parts (up to 2 GB), and the route passes the bindings to `readImageForm(form, id, cmsEnv())`. `fileKind` from `@korbindeman/clio/sniff` tells pictures, video and sound apart by their bytes.
 - **Public pages:** read content with `loadPublished(id)` from `@korbindeman/clio/published`. It reads D1 on the preview Worker and the snapshot in a static release. Dynamic routes add a `getStaticPaths` for the release build.
 - **Scripts:** a site's `scripts/release.mjs` calls `release()` from `@korbindeman/clio/release`, and `scripts/deploy.mjs` calls `deploy()` from `@korbindeman/clio/deploy`. `release()` takes `files` for extra files in the release, such as a `_redirects` that sends `/admin` to the preview site.
 
@@ -87,7 +88,9 @@ To skip even that, type `admin` as the email on the sign-in page. The dev server
 `bun run test:browser` runs the admin's photo uploads in Chromium, WebKit
 (Safari's engine) and Firefox with real-world files (a phone photo over 20 MB,
 a huge PNG, a transparent cut-out), with and without WebP encoding, and checks
-that the server accepts what each browser sends. CI runs it on every push.
+that the server accepts what each browser sends. It also opens pictures in
+some forty formats with the decoder, and uploads camera RAW files and a large
+TIFF as originals in parts. CI runs it on every push.
 
 ```sh
 bun install

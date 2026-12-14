@@ -146,13 +146,14 @@ test("core routes come first, then the site's own pages", () => {
       "/admin",
       "/admin/home/preview",
       "/api/admin/home",
+      "/api/admin/originals",
       "/api/auth/[...path]",
       "/login",
       "/logout",
       "/media/[...key]",
     ])
       assert.ok(patterns.includes(pattern), pattern);
-    assert.equal(patterns.length, 7);
+    assert.equal(patterns.length, 8);
     assert.equal(
       routes.find((route) => route.pattern === "/admin")!.entrypoint,
       "./src/cms/pages/admin/index.astro",
@@ -161,7 +162,7 @@ test("core routes come first, then the site's own pages", () => {
       routes.find((route) => route.pattern === "/logout")!.entrypoint,
       /^@korbindeman\/clio\/routes\//,
     );
-    assert.equal(cmsRoutes(undefined, root).length, 3);
+    assert.equal(cmsRoutes(undefined, root).length, 4);
   } finally {
     rmSync(root, { recursive: true });
   }
