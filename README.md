@@ -69,7 +69,7 @@ export default defineConfig({
 });
 ```
 
-The integration adds `/api/auth/*`, `/logout`, `/media/*`, `/api/admin/originals` and the admin middleware, and leaves all of them out of a static release (`STATIC_RELEASE=1`). Pages under `pages` are injected the same way, so admin pages and admin API routes go there. The site provides its own `/login` page with `SignIn.svelte`, so it can carry the site's look.
+The integration adds `/api/auth/*`, `/logout`, `/media/*`, `/api/admin/originals` and the admin middleware, and leaves all of them out of a static release (`STATIC_RELEASE=1`). Pages under `pages` are injected the same way, so admin pages and admin API routes go there. The site provides its own `/login` page with `SignIn.svelte`, so it can carry the site's look. `passwords={false}` leaves out the password field, for sites whose editors sign in with emailed codes and links only.
 
 - **Worker entry:** set `src/worker.ts` (wrangler `main`) to `export { default } from "@korbindeman/clio/worker";`.
 - **Bindings:** see `src/env.ts`: `CMS_DB`, `AUTH_DB`, `CMS_MEDIA`, `CMS_ORIGINALS`, `LOGIN_EMAIL` (Cloudflare Email Sending), `LOGIN_FROM_EMAIL`, `ADMIN_EMAILS`, `AUTH_BASE_URL`, `AUTH_COOKIE_DOMAIN`, `BETTER_AUTH_SECRET` (a secret) and `PRIVATE_PREVIEW`.

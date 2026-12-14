@@ -7,6 +7,7 @@
     approved = false,
     errorMessage = "",
     welcome = "Welcome.",
+    passwords = true,
   }: {
     demo?: boolean;
     destination?: string;
@@ -14,6 +15,8 @@
     errorMessage?: string;
     // Shown once the sign-in is approved, e.g. "Welcome, Sam."
     welcome?: string;
+    // false: no password field; editors sign in with an emailed code or link.
+    passwords?: boolean;
   } = $props();
   let welcomeTimer: ReturnType<typeof setTimeout> | undefined;
   onDestroy(() => clearTimeout(welcomeTimer));
@@ -240,7 +243,11 @@
     >Sign in<span aria-hidden="true">→</span></a
   >
 {:else if step === "email"}
-  <form novalidate={demo || localDev} onsubmit={signInWithPassword} aria-busy={busy}>
+  <form
+    novalidate={demo || localDev}
+    onsubmit={passwords ? signInWithPassword : sendLink}
+    aria-busy={busy}
+  >
     <label for="email">Email</label>
     <input
       bind:this={emailInput}
@@ -254,29 +261,38 @@
       aria-describedby={error ? "login-error" : undefined}
     />
     {#if localDev}<p class="note">Local: type admin to sign in without an email.</p>{/if}
-    <label for="password">Password</label>
-    <input
-      bind:value={password}
-      id="password"
-      type="password"
-      autocomplete="current-password"
-      maxlength={128}
-      readonly={busy || !ready}
-      aria-describedby={error ? "login-error" : undefined}
-    />
-    <button class="continue" type="submit" disabled={busy || !ready}
-      >{verifying ? "Signing in…" : "Sign in"}<span aria-hidden="true">→</span
-      ></button
-    >
+    {#if passwords}
+      <label for="password">Password</label>
+      <input
+        bind:value={password}
+        id="password"
+        type="password"
+        autocomplete="current-password"
+        maxlength={128}
+        readonly={busy || !ready}
+        aria-describedby={error ? "login-error" : undefined}
+      />
+      <button class="continue" type="submit" disabled={busy || !ready}
+        >{verifying ? "Signing in…" : "Sign in"}<span aria-hidden="true">→</span
+        ></button
+      >
+    {:else}
+      <button class="continue" type="submit" disabled={busy || !ready}
+        >{busy ? "Sending link…" : "Continue"}<span aria-hidden="true">→</span
+        ></button
+      >
+    {/if}
   </form>
-  <div class="actions">
-    <button
-      type="button"
-      onclick={() => sendLink()}
-      disabled={busy || !ready || remaining > 0}
-      >{remaining > 0 ? `Email me a code in ${remaining}s` : "Email me a code instead"}</button
-    >
-  </div>
+  {#if passwords}
+    <div class="actions">
+      <button
+        type="button"
+        onclick={() => sendLink()}
+        disabled={busy || !ready || remaining > 0}
+        >{remaining > 0 ? `Email me a code in ${remaining}s` : "Email me a code instead"}</button
+      >
+    </div>
+  {/if}
 {:else}
   <h1>Check your email</h1>
   <p class="note" id="link-note">
