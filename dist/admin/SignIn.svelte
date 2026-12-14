@@ -90,7 +90,7 @@
     notice = "";
     try {
       email = email.trim().toLowerCase();
-      if (!email) throw new Error("Enter your email first.");
+      if (!email && !demo) throw new Error("Enter your email first.");
       if (!demo && devAdmin(email)) {
         // Local dev only: sign in as the first editor without an email.
         const response = await fetch("/api/dev-login", {
