@@ -34,6 +34,8 @@
     "./snapshot": "./dist/snapshot.js",
     "./store": "./dist/store.js",
     "./upload": "./dist/upload.js",
+    "./originals": "./dist/originals.js",
+    "./sniff": "./dist/sniff.js",
     "./worker": "./dist/worker.js",
     "./release": "./dist/scripts/release.js",
     "./verify-release": "./dist/scripts/verifyRelease.js",
@@ -55,6 +57,7 @@
     "./document-api": "./dist/documentApi.js",
     "./gallery": "./dist/gallery.js",
     "./admin/upload-image": "./dist/admin/uploadImage.js",
+    "./admin/decode-image": "./dist/admin/decodeImage.js",
     "./admin/document": "./dist/admin/document.svelte.js",
     "./admin/ImageList.svelte": {
       "types": "./dist/admin/ImageList.svelte.d.ts",
@@ -71,10 +74,12 @@
   },
   "peerDependencies": {
     "@astrojs/cloudflare": "^14.3.3",
+    "@imagemagick/magick-wasm": "0.0.47",
     "astro": "^7.3.5",
     "better-auth": "^1.7.6",
     "image-size": "^2.0.4",
     "markdown-it": "^14.3.2",
+    "pdfjs-dist": "^6.5.438",
     "prosemirror-commands": "^1.7.2",
     "prosemirror-history": "^1.5.1",
     "prosemirror-inputrules": "^1.5.1",
@@ -87,15 +92,25 @@
     "svelte": "^5.46.0",
     "zod": "^4.6.5"
   },
+  "peerDependenciesMeta": {
+    "@imagemagick/magick-wasm": {
+      "optional": true
+    },
+    "pdfjs-dist": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@astrojs/cloudflare": "^14.3.3",
     "@cloudflare/workers-types": "^5.20260930.2",
+    "@imagemagick/magick-wasm": "0.0.47",
     "@types/markdown-it": "^14.2.0",
     "@types/node": "^24.19.0",
     "astro": "^7.3.5",
     "better-auth": "^1.7.6",
     "image-size": "^2.0.4",
     "markdown-it": "^14.3.2",
+    "pdfjs-dist": "^6.5.438",
     "playwright": "1.63.0",
     "prosemirror-commands": "^1.7.2",
     "prosemirror-history": "^1.5.1",
