@@ -43,3 +43,33 @@ test("a save cut off by leaving the page never rejects, and later saves still ru
   assert.equal(doc.error, "");
   assert.deepEqual((puts.at(-1) as { draft: unknown }).draft, { n: 2 });
 });
+
+test("a change made while a save is on its way is kept and saved next", async () => {
+  const EditableDocument = await loadDocument();
+  const puts: { draft: { n: number } }[] = [];
+  let answer: (() => void) | undefined;
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    if (init?.method === "PUT") {
+      puts.push(body);
+      // The first save waits until the test lets it through.
+      if (puts.length === 1) await new Promise<void>((r) => (answer = r));
+    }
+    const draft = body ? body.draft : { n: 0 };
+    return new Response(JSON.stringify({ draft, revision: puts.length + 1, publishedAt: null, hasChanges: true }));
+  }) as typeof fetch;
+  const doc = new EditableDocument("things", "/api/admin/things", "/api/admin/publish-document");
+  await doc.load();
+  doc.change((d: { n: number }) => (d.n = 1), 0);
+  while (!answer) await new Promise((r) => setTimeout(r, 1));
+  // Undo while the first save is still on its way.
+  doc.undo();
+  assert.deepEqual(doc.draft, { n: 0 });
+  answer();
+  await new Promise((r) => setTimeout(r, 20));
+  await doc.flush();
+  assert.deepEqual(doc.draft, { n: 0 }, "the server's answer doesn't overwrite the newer change");
+  assert.deepEqual(puts.at(-1)?.draft, { n: 0 }, "the newer change is saved");
+  assert.equal(doc.dirty, false);
+  assert.equal(doc.saveState, "saved");
+});

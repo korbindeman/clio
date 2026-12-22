@@ -118,7 +118,8 @@ export class EditableDocument<T> {
     try {
       this.error = "";
       await this.saveNow();
-      this.saveState = "saved";
+      // A change made meanwhile is still waiting for its own save.
+      this.saveState = this.dirty ? "saving" : "saved";
     } catch (e) {
       this.error = e instanceof Error ? e.message : String(e);
       this.saveState = "error";
@@ -140,10 +141,19 @@ export class EditableDocument<T> {
     }
   }
   private async saveNow() {
-    if (this.dirty && this.revision)
-      this.apply(
-        await this.request(this.path, "PUT", { revision: this.revision, draft: this.draft }),
-      );
+    if (!(this.dirty && this.revision)) return;
+    const sent = JSON.stringify(this.draft);
+    const wire = await this.request(this.path, "PUT", {
+      revision: this.revision,
+      draft: JSON.parse(sent),
+    });
+    if (JSON.stringify(this.draft) === sent) return this.apply(wire);
+    // Changed (typed, undone) while this save was on its way: keep that
+    // change instead of the server's copy; it stays dirty and saves next.
+    this.saved = JSON.stringify(wire.draft);
+    this.revision = wire.revision;
+    this.publishedAt = wire.publishedAt;
+    this.unpublished = wire.hasChanges;
   }
   save(message = "Saved. The live site has not changed yet.") {
     return this.run(async () => {
