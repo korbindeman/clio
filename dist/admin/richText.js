@@ -1,4 +1,4 @@
-import { Schema } from "prosemirror-model";
+import { Fragment, Schema } from "prosemirror-model";
 import { Plugin } from "prosemirror-state";
 import { MarkdownParser, MarkdownSerializer, defaultMarkdownParser, defaultMarkdownSerializer, schema as markdownSchema, } from "prosemirror-markdown";
 import { isAllowedLink, markdown } from "../markdown.js";
@@ -69,9 +69,79 @@ const parser = new MarkdownParser(schema, markdown, {
     hardbreak: tokens.hardbreak,
     softbreak: { node: "hard_break" },
 });
+// Markdown drops spaces at the start of a line, and blank lines. Written, they
+// are no-break spaces (a blank line is a single one); in the editor they are
+// ordinary spaces and empty lines again.
+const NBSP = "\u00a0";
+const isBreak = (node) => node?.type === schema.nodes.hard_break;
+function keepLineStarts(paragraph) {
+    const children = [];
+    paragraph.forEach((child) => children.push(child));
+    while (isBreak(children.at(-1)))
+        children.pop();
+    const kept = [];
+    let lineStart = true;
+    for (const child of children) {
+        if (isBreak(child)) {
+            // Nothing on this line yet: a blank line.
+            if (!kept.length || isBreak(kept.at(-1)))
+                kept.push(schema.text(NBSP));
+            kept.push(child);
+            lineStart = true;
+            continue;
+        }
+        const text = child.text;
+        kept.push(lineStart
+            ? schema.text(text.replace(/^ +/, (run) => NBSP.repeat(run.length)), child.marks)
+            : child);
+        if (/[^ ]/.test(text))
+            lineStart = false;
+    }
+    return paragraph.copy(Fragment.from(kept));
+}
+function restoreLineStarts(node) {
+    const children = [];
+    let lineStart = true;
+    node.forEach((child, _offset, index) => {
+        if (!child.isText) {
+            children.push(child.isLeaf ? child : restoreLineStarts(child));
+            lineStart = isBreak(child);
+            return;
+        }
+        const text = child.text;
+        const next = index + 1 < node.childCount ? node.child(index + 1) : null;
+        const wasStart = lineStart;
+        if (/[^\u00a0]/.test(text))
+            lineStart = false;
+        if (!wasStart)
+            return void children.push(child);
+        const previous = index ? node.child(index - 1) : null;
+        if (text === NBSP &&
+            (!previous || isBreak(previous)) &&
+            (!next || isBreak(next)))
+            return;
+        children.push(schema.text(text.replace(/^\u00a0+/, (run) => " ".repeat(run.length)), child.marks));
+    });
+    return node.copy(Fragment.from(children));
+}
+// Whether anything is written in the document after this paragraph.
+function hasTextAfter(doc, index) {
+    for (let i = index + 1; i < doc.childCount; i++)
+        if (doc.child(i).textContent.trim())
+            return true;
+    return false;
+}
 const nodes = defaultMarkdownSerializer.nodes;
 const serializer = new MarkdownSerializer({
-    paragraph: nodes.paragraph,
+    // An empty paragraph between others is a blank line; at the end it is dropped.
+    paragraph(state, node, parent, index) {
+        const line = keepLineStarts(node);
+        if (line.textContent.trim())
+            state.renderInline(line);
+        else if (parent.type === schema.nodes.doc && hasTextAfter(parent, index))
+            state.write(NBSP);
+        state.closeBlock(node);
+    },
     bullet_list: (state, node) => state.renderList(node, "  ", () => "- "),
     ordered_list: nodes.ordered_list,
     list_item: nodes.list_item,
@@ -108,7 +178,7 @@ const serializer = new MarkdownSerializer({
 // "1) " at the start of a line would also begin a list, and "++" would
 // start an underline.
 { escapeExtraCharacters: /(?<=^\s*\d+)\)(?=\s|$)|\+(?=\+)/g });
-export const parseMarkdown = (source) => parser.parse(source);
+export const parseMarkdown = (source) => restoreLineStarts(parser.parse(source));
 export const serializeMarkdown = (doc) => serializer.serialize(doc, { tightLists: true });
 // Markdown merges neighbouring lists of one kind, so the editor does too.
 export const joinLists = new Plugin({

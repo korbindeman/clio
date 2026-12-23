@@ -32,12 +32,15 @@
     value,
     maxlength,
     disabled = false,
+    strongLabel = "Bold",
     onchange,
   }: {
     label: string;
     value: string;
     maxlength: number;
     disabled?: boolean;
+    // What **strong** text is called, for a site that doesn't show it as bold.
+    strongLabel?: string;
     onchange: (value: string) => void;
   } = $props();
   const id = $props.id();
@@ -121,7 +124,7 @@
       return true;
     };
   const tools = [
-    { name: "Bold", state: "strong", command: toggleMark(strong) },
+    { state: "strong", command: toggleMark(strong) },
     { name: "Italic", state: "em", command: toggleMark(em) },
     { name: "Underline", state: "underline", command: toggleMark(underline) },
     { name: "List", state: "bullet", command: toggleList(bullet_list) },
@@ -267,13 +270,14 @@
     role="toolbar"
     aria-label={`${label} formatting`}
   >
-    {#each tools as tool (tool.name)}
+    {#each tools as tool (tool.state)}
       <button
         type="button"
         aria-pressed={active[tool.state]}
         {disabled}
         onmousedown={(e) => e.preventDefault()}
-        onclick={() => run(tool.command)}>{tool.name}</button
+        onclick={() => run(tool.command)}
+        >{tool.state === "strong" ? strongLabel : tool.name}</button
       >
     {/each}
     <button

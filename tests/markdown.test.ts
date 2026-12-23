@@ -126,3 +126,35 @@ test("++text++ is underlined, and the editor keeps it", () => {
   assert.equal(renderMarkdown(written), "<p>a ++b++ c</p>\n");
   assert.equal(serializeMarkdown(parseMarkdown(written)), written);
 });
+
+test("spaces typed in a row, at line starts, and blank lines are kept", () => {
+  assert.equal(
+    renderMarkdown("Styling    by *Name*\nSound  by N"),
+    "<p>Styling\u00a0\u00a0\u00a0 by <em>Name</em><br>\nSound\u00a0 by N</p>\n",
+  );
+  const { paragraph, hard_break } = schema.nodes;
+  const p = (...lines: string[]) =>
+    paragraph.create(
+      null,
+      lines.flatMap((line, i) => [
+        ...(i ? [hard_break.create()] : []),
+        ...(line ? [schema.text(line)] : []),
+      ]),
+    );
+  const doc = schema.node("doc", null, [
+    p("Starring   One", "    Two", "", "- Three"),
+    p(),
+    p("  Four"),
+  ]);
+  const source = serializeMarkdown(doc);
+  assert.ok(parseMarkdown(source).eq(doc), source);
+  assert.equal(
+    renderMarkdown(source).replaceAll("\u00a0", "_"),
+    "<p>Starring__ One<br>\n____Two<br>\n_<br>\n- Three</p>\n<p>_</p>\n<p>__Four</p>\n",
+  );
+  // Empty lines at the end, or an empty text, are not kept.
+  const node = (...paragraphs: ReturnType<typeof p>[]) =>
+    serializeMarkdown(schema.node("doc", null, paragraphs));
+  assert.equal(node(p("One", "", ""), p(), p(" ")), "One");
+  assert.equal(node(p(), p("", "")), "");
+});

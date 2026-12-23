@@ -4,6 +4,7 @@ type $$ComponentProps = {
     value: string;
     maxlength: number;
     disabled?: boolean;
+    strongLabel?: string;
     onchange: (value: string) => void;
 };
 declare const RichText: import("svelte").Component<$$ComponentProps, {}, "">;
