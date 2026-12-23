@@ -89,6 +89,13 @@ markdown.renderer.rules.link_open = (tokens, index, options, _env, self) => {
   return self.renderToken(tokens, index, options);
 };
 
+// Spaces typed in a row stay as wide on the page as in the editor, where HTML
+// would show one. The last stays a plain space, so the line can still wrap.
+markdown.renderer.rules.text = (tokens, index) =>
+  markdown.utils
+    .escapeHtml(tokens[index].content)
+    .replace(/ {2,}/g, (run) => "\u00a0".repeat(run.length - 1) + " ");
+
 export function renderMarkdown(source: string) {
   return markdown.render(source);
 }
