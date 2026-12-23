@@ -9,7 +9,12 @@
   } from "prosemirror-state";
   import { EditorView } from "prosemirror-view";
   import "prosemirror-view/style/prosemirror.css";
-  import { baseKeymap, toggleMark } from "prosemirror-commands";
+  import {
+    baseKeymap,
+    chainCommands,
+    splitBlockAs,
+    toggleMark,
+  } from "prosemirror-commands";
   import { history, redo, undo } from "prosemirror-history";
   import { inputRules, wrappingInputRule } from "prosemirror-inputrules";
   import { keymap } from "prosemirror-keymap";
@@ -22,9 +27,13 @@
     joinLists,
     linkHref,
     parseMarkdown,
+    plainGaps,
     schema,
     serializeMarkdown,
+    setAlign,
+    type Align,
   } from "./richText";
+  import { addGap, gapView, nudgeGap } from "./gap";
 
   // A WYSIWYG field that reads and writes a Markdown description.
   let {
@@ -58,6 +67,7 @@
     link: false,
     bullet: false,
     ordered: false,
+    align: null as Align,
   });
   let linking = $state(false);
   let href = $state("");
@@ -123,6 +133,26 @@
       dispatch?.(state.tr.setNodeMarkup(list.pos, type));
       return true;
     };
+  // Enter in a centered or right-aligned paragraph goes on with the same.
+  const splitAligned: Command = (state, dispatch, view) => {
+    const { align } = state.selection.$from.parent.attrs;
+    return align
+      ? splitBlockAs((node) => ({ type: node.type, attrs: { align } }))(
+          state,
+          dispatch,
+          view,
+        )
+      : false;
+  };
+  // Tab adds a gap, so Escape first lets Tab leave the field.
+  let leaving = false;
+  const tab: Command = (state, dispatch, view) =>
+    !leaving && addGap(state, dispatch, view);
+  const alignments: { name: string; align: Align }[] = [
+    { name: "Left", align: null },
+    { name: "Center", align: "center" },
+    { name: "Right", align: "right" },
+  ];
   const tools = [
     { state: "strong", command: toggleMark(strong) },
     { name: "Italic", state: "em", command: toggleMark(em) },
@@ -155,10 +185,14 @@
           "Mod-u": toggleMark(underline),
           "Mod-k": () => (openLink(), true),
           "Shift-Enter": lineBreak,
-          Enter: splitListItem(list_item),
+          Tab: tab,
+          "Shift-ArrowLeft": nudgeGap(-1),
+          "Shift-ArrowRight": nudgeGap(1),
+          Enter: chainCommands(splitListItem(list_item), splitAligned),
         }),
         keymap(baseKeymap),
         joinLists,
+        plainGaps,
         // Like a textarea's maxlength: refuse changes that make it too long.
         new Plugin({
           filterTransaction: (tr) =>
@@ -179,6 +213,7 @@
       link: markActive(view.state, link),
       bullet: list?.type === bullet_list,
       ordered: list?.type === ordered_list,
+      align: list ? null : (view.state.selection.$from.parent.attrs.align ?? null),
     };
   }
   function run(command: Command) {
@@ -231,6 +266,17 @@
     view = new EditorView(element, {
       state: createState(current),
       editable: () => !disabled,
+      nodeViews: { gap: gapView },
+      handleDOMEvents: {
+        keydown: (_view, event) => {
+          if (event.key !== "Tab" && event.key !== "Shift")
+            leaving = event.key === "Escape";
+          return false;
+        },
+        blur: () => {
+          leaving = false;
+        },
+      },
       attributes: {
         class: "rich-text rich-text-input",
         role: "textbox",
@@ -288,6 +334,22 @@
       onmousedown={(e) => e.preventDefault()}
       onclick={openLink}>Link</button
     >
+    <button
+      type="button"
+      title="Tab"
+      {disabled}
+      onmousedown={(e) => e.preventDefault()}
+      onclick={() => run(addGap)}>Space</button
+    >
+    {#each alignments as { name, align } (name)}
+      <button
+        type="button"
+        aria-pressed={active.align === align}
+        disabled={disabled || active.bullet || active.ordered}
+        onmousedown={(e) => e.preventDefault()}
+        onclick={() => run(setAlign(align))}>{name}</button
+      >
+    {/each}
   </div>
   {#if linking}
     <div class="rich-text-link">
@@ -318,6 +380,40 @@
         >{/if}
     </div>
   {/if}
-  <div bind:this={element}></div>
-  <small>Shift+Enter starts a new line within the same paragraph.</small>
+  <div class="rich-text-frame" bind:this={element}></div>
+  <small
+    >Tab adds a space: drag it sideways to place the words after it.
+    Shift+Enter starts a new line within the same paragraph.</small
+  >
 </div>
+
+<style>
+  .rich-text-frame {
+    position: relative;
+  }
+  /* A faint dotted line shows where a gap is. */
+  .rich-text-frame :global(.rich-text-gap) {
+    cursor: ew-resize;
+    touch-action: none;
+    background: repeating-linear-gradient(
+        90deg,
+        currentColor 0 1px,
+        transparent 1px 4px
+      )
+      0 85% / 100% 1px no-repeat;
+    opacity: 0.5;
+  }
+  .rich-text-frame :global(.rich-text-gap:hover),
+  .rich-text-frame :global(.rich-text-gap.ProseMirror-selectednode) {
+    opacity: 1;
+    outline: none;
+  }
+  .rich-text-frame :global(.rich-text-guide) {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background: var(--accent, currentColor);
+    pointer-events: none;
+  }
+</style>

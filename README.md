@@ -11,7 +11,7 @@ It's built for my own client sites and isn't a supported product. It is a comple
 - **Documents.** Drafts, publishing and history in D1. Each document is one row, and every write checks its revision.
 - **Media.** Image uploads with display sizes and placeholders, preview loops, MP3 sound, and a private bucket for originals, all in R2. Optionally, pictures in almost any format (HEIC, camera RAW, TIFF, Photoshop, JPEG XL, SVG, PDF…) open in the browser, and the file itself is kept as the original, whatever its type and size.
 - **Static releases.** Production can be plain static files, built from a snapshot of the preview site's published content (`release`) and checked before it ships (`verify-release`).
-- **Admin building blocks.** `SignIn.svelte`, `RichText.svelte` (a WYSIWYG field that stores Markdown), and safe Markdown rendering.
+- **Admin building blocks.** `SignIn.svelte`, `RichText.svelte` (a WYSIWYG field that stores Markdown, with Tab spaces that drag to place words, and paragraph alignment), and safe Markdown rendering.
 
 The site keeps its own content model, admin pages and look. This package handles sign-in, storage, publishing and releases.
 
