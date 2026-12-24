@@ -6,6 +6,7 @@ import {
   joinLists,
   linkHref,
   parseMarkdown,
+  plainGaps,
   schema,
   serializeMarkdown,
 } from "../src/admin/richText.ts";
@@ -157,4 +158,56 @@ test("spaces typed in a row, at line starts, and blank lines are kept", () => {
     serializeMarkdown(schema.node("doc", null, paragraphs));
   assert.equal(node(p("One", "", ""), p(), p(" ")), "One");
   assert.equal(node(p(), p("", "")), "");
+});
+
+test("gaps and alignment render, and the editor keeps them", () => {
+  const source =
+    "{center}Starring{gap:7.25}[One](https://example.com),{gap:12}*Two*";
+  assert.equal(
+    renderMarkdown(source),
+    '<p style="text-align:center">Starring<span style="white-space:pre-wrap;word-spacing:7.25em"> </span>' +
+      '<a href="https://example.com" target="_blank" rel="noreferrer">One</a>,' +
+      '<span style="white-space:pre-wrap;word-spacing:12em"> </span><em>Two</em></p>\n',
+  );
+  assert.equal(markdownText(source), "Starring One, Two");
+  for (const text of [
+    source,
+    "{right}One\n{gap:3}Two{gap:0.5}{gap:1}Three\n\nFour",
+    "{right}\u00a0\u00a0One",
+  ])
+    assert.equal(serializeMarkdown(parseMarkdown(text)), text);
+  // Anything else in braces is text, also when it is typed to look the same.
+  for (const text of ["{gap:x}", "{gap:3;color:red}", "{left}", "a {center}"])
+    assert.equal(renderMarkdown(text), `<p>${text}</p>\n`);
+  const typed = schema.node("doc", null, [
+    schema.node("paragraph", null, [schema.text("{center} {gap:4} {right}")]),
+  ]);
+  const written = serializeMarkdown(typed);
+  assert.ok(parseMarkdown(written).eq(typed), written);
+  assert.equal(renderMarkdown(written), "<p>{center} {gap:4} {right}</p>\n");
+});
+test("underlines and links stop at a gap, and list items aren't aligned", () => {
+  const { paragraph, gap, bullet_list, list_item } = schema.nodes;
+  const { strong, underline } = schema.marks;
+  const marks = [strong.create(), underline.create()];
+  const state = EditorState.create({ schema, plugins: [plainGaps] });
+  const next = state.applyTransaction(
+    state.tr.replaceWith(0, state.doc.content.size, [
+      paragraph.create(null, [
+        schema.text("One", marks),
+        gap.create({ width: 2 }, null, marks),
+        schema.text("Two", marks),
+      ]),
+      bullet_list.create(
+        null,
+        list_item.create(
+          null,
+          paragraph.create({ align: "right" }, schema.text("Rice")),
+        ),
+      ),
+    ]),
+  ).state;
+  const source = serializeMarkdown(next.doc);
+  assert.equal(source, "**++One++**{gap:2}**++Two++**\n\n- Rice");
+  assert.ok(parseMarkdown(source).eq(next.doc));
 });

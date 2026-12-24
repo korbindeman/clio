@@ -1,7 +1,7 @@
 import { Fragment, Schema } from "prosemirror-model";
 import { Plugin } from "prosemirror-state";
 import { MarkdownParser, MarkdownSerializer, defaultMarkdownParser, defaultMarkdownSerializer, schema as markdownSchema, } from "prosemirror-markdown";
-import { isAllowedLink, markdown } from "../markdown.js";
+import { gapStyle, isAllowedLink, markdown } from "../markdown.js";
 // The editor's document holds only what descriptions allow (see markdown.ts).
 // Pasted headings, images and the like fall back to plain paragraphs.
 const node = (name) => markdownSchema.spec.nodes.get(name);
@@ -9,13 +9,51 @@ const mark = (name) => markdownSchema.spec.marks.get(name);
 export const schema = new Schema({
     nodes: {
         doc: node("doc"),
-        paragraph: node("paragraph"),
+        paragraph: {
+            ...node("paragraph"),
+            attrs: { align: { default: null } },
+            parseDOM: [
+                {
+                    tag: "p",
+                    getAttrs: (dom) => {
+                        const align = dom.style.textAlign;
+                        return { align: /^(center|right)$/.test(align) ? align : null };
+                    },
+                },
+            ],
+            toDOM: ({ attrs }) => [
+                "p",
+                attrs.align ? { style: `text-align:${attrs.align}` } : {},
+                0,
+            ],
+        },
         // Lists are always tight (no blank lines between items) when written.
         bullet_list: { ...node("bullet_list"), attrs: {} },
         ordered_list: { ...node("ordered_list"), attrs: { order: { default: 1 } } },
         list_item: node("list_item"),
         text: node("text"),
         hard_break: node("hard_break"),
+        // A space this many em wider than usual (see markdown.ts).
+        gap: {
+            inline: true,
+            group: "inline",
+            atom: true,
+            attrs: { width: { default: 0 } },
+            leafText: () => " ",
+            parseDOM: [
+                {
+                    tag: "span[data-gap]",
+                    getAttrs: (dom) => ({
+                        width: gapWidth(Number(dom.dataset.gap)),
+                    }),
+                },
+            ],
+            toDOM: ({ attrs }) => [
+                "span",
+                { "data-gap": attrs.width, style: gapStyle(attrs.width) },
+                " ",
+            ],
+        },
     },
     marks: {
         em: mark("em"),
@@ -46,6 +84,8 @@ export const schema = new Schema({
         },
     },
 });
+// A width Markdown can hold: 0 to 99em, in hundredths.
+export const gapWidth = (em) => Math.round(Math.min(99, Math.max(0, em || 0)) * 100) / 100;
 // Turns what an editor types into a link address, or null if it isn't one.
 export function linkHref(input) {
     const value = input?.trim() ?? "";
@@ -58,7 +98,14 @@ export function linkHref(input) {
 }
 const tokens = defaultMarkdownParser.tokens;
 const parser = new MarkdownParser(schema, markdown, {
-    paragraph: tokens.paragraph,
+    paragraph: {
+        block: "paragraph",
+        getAttrs: (token) => ({ align: token.meta?.align ?? null }),
+    },
+    gap: {
+        node: "gap",
+        getAttrs: (token) => ({ width: Number(token.attrGet("width")) }),
+    },
     bullet_list: tokens.bullet_list,
     ordered_list: tokens.ordered_list,
     list_item: tokens.list_item,
@@ -88,6 +135,11 @@ function keepLineStarts(paragraph) {
                 kept.push(schema.text(NBSP));
             kept.push(child);
             lineStart = true;
+            continue;
+        }
+        if (!child.isText) {
+            kept.push(child.mark([]));
+            lineStart = false;
             continue;
         }
         const text = child.text;
@@ -136,8 +188,11 @@ const serializer = new MarkdownSerializer({
     // An empty paragraph between others is a blank line; at the end it is dropped.
     paragraph(state, node, parent, index) {
         const line = keepLineStarts(node);
-        if (line.textContent.trim())
+        if (line.textContent.trim()) {
+            if (node.attrs.align && parent.type === schema.nodes.doc)
+                state.write(`{${node.attrs.align}}`);
             state.renderInline(line);
+        }
         else if (parent.type === schema.nodes.doc && hasTextAfter(parent, index))
             state.write(NBSP);
         state.closeBlock(node);
@@ -145,6 +200,7 @@ const serializer = new MarkdownSerializer({
     bullet_list: (state, node) => state.renderList(node, "  ", () => "- "),
     ordered_list: nodes.ordered_list,
     list_item: nodes.list_item,
+    gap: (state, node) => state.write(`{gap:${node.attrs.width}}`),
     // A plain newline is a line break (see markdown.ts). Trailing breaks are dropped.
     hard_break(state, _node, parent, index) {
         for (let i = index + 1; i < parent.childCount; i++)
@@ -176,8 +232,10 @@ const serializer = new MarkdownSerializer({
     },
 }, 
 // "1) " at the start of a line would also begin a list, and "++" would
-// start an underline.
-{ escapeExtraCharacters: /(?<=^\s*\d+)\)(?=\s|$)|\+(?=\+)/g });
+// start an underline, and "{gap:4}" or "{center}" would be read as such.
+{
+    escapeExtraCharacters: /(?<=^\s*\d+)\)(?=\s|$)|\+(?=\+)|\{(?=gap:|center\}|right\})/g,
+});
 export const parseMarkdown = (source) => restoreLineStarts(parser.parse(source));
 export const serializeMarkdown = (doc) => serializer.serialize(doc, { tightLists: true });
 // Markdown merges neighbouring lists of one kind, so the editor does too.
@@ -201,3 +259,29 @@ export const joinLists = new Plugin({
         return tr;
     },
 });
+// A gap carries no underline or link, and list items aren't aligned.
+export const plainGaps = new Plugin({
+    appendTransaction(transactions, _old, state) {
+        if (!transactions.some((tr) => tr.docChanged))
+            return null;
+        const tr = state.tr;
+        state.doc.descendants((node, pos, parent) => {
+            if (node.type === schema.nodes.gap && node.marks.length)
+                tr.removeMark(pos, pos + 1);
+            else if (node.attrs.align && parent !== state.doc)
+                tr.setNodeAttribute(pos, "align", null);
+        });
+        return tr.docChanged ? tr : null;
+    },
+});
+export const setAlign = (align) => (state, dispatch) => {
+    const tr = state.tr;
+    const { from, to } = state.selection;
+    state.doc.nodesBetween(from, to, (node, pos, parent) => {
+        if (node.type === schema.nodes.paragraph && parent === state.doc)
+            tr.setNodeAttribute(pos, "align", align);
+    });
+    if (tr.docChanged)
+        dispatch?.(tr);
+    return tr.docChanged;
+};

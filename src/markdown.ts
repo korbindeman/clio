@@ -1,8 +1,8 @@
 import MarkdownIt from "markdown-it";
 
 // Descriptions are Markdown limited to what the admin editor writes:
-// paragraphs, line breaks, bold, italic, underline (++text++), links and
-// lists. Raw HTML is escaped,
+// paragraphs, line breaks, bold, italic, underline (++text++), links, lists,
+// gaps ({gap:4.5}) and alignment ({center}). Raw HTML is escaped,
 // and a single newline is a line break so plain-text descriptions keep theirs.
 export const markdown = MarkdownIt("zero", { breaks: true }).enable([
   "list",
@@ -77,6 +77,39 @@ markdown.inline.ruler2.before("fragments_join", "underline", (state) => {
   return false;
 });
 
+// {gap:4.5} is a space 4.5em wider than usual. It is still one real space, so
+// a line that is too long wraps there and the next one starts at its edge.
+const GAP = /\{gap:(\d{1,2}(?:\.\d{1,2})?)\}/y;
+export const gapStyle = (width: number | string) =>
+  `white-space:pre-wrap;word-spacing:${width}em`;
+markdown.inline.ruler.push("gap", (state, silent) => {
+  GAP.lastIndex = state.pos;
+  const match = GAP.exec(state.src);
+  if (!match || GAP.lastIndex > state.posMax) return false;
+  if (!silent) {
+    const token = state.push("gap", "span", 0);
+    token.attrSet("width", match[1]);
+  }
+  state.pos = GAP.lastIndex;
+  return true;
+});
+markdown.renderer.rules.gap = (tokens, index) =>
+  `<span style="${gapStyle(tokens[index].attrGet("width")!)}"> </span>`;
+
+// {center} or {right} at the start of a paragraph (not in a list) aligns it.
+markdown.core.ruler.before("inline", "align", (state) => {
+  state.tokens.forEach((token, index) => {
+    const open = state.tokens[index - 1];
+    if (token.type !== "inline" || open.type !== "paragraph_open" || open.level)
+      return;
+    const match = /^\{(center|right)\}/.exec(token.content);
+    if (!match) return;
+    token.content = token.content.slice(match[0].length);
+    open.attrSet("style", `text-align:${match[1]}`);
+    open.meta = { align: match[1] };
+  });
+});
+
 export const isAllowedLink = (href: string) =>
   /^(https?:\/\/|mailto:)\S+$/i.test(href);
 // A link to anything else stays as its literal Markdown text.
@@ -110,7 +143,7 @@ export function markdownText(source: string) {
         .map((token) =>
           token.type === "text"
             ? token.content
-            : token.type.endsWith("break")
+            : token.type.endsWith("break") || token.type === "gap"
               ? " "
               : "",
         )
